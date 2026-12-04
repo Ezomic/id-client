@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Facades\Auth;
 use Laravel\Socialite\Contracts\Factory as Socialite;
@@ -63,6 +64,42 @@ it('sends the visitor to the id server to sign in', function (): void {
 
     $response->assertRedirectContains('https://id.example.test/oauth/authorize')
         ->assertRedirectContains('client_id=test-client-id');
+});
+
+it('asks the id server for an S256 code challenge', function (): void {
+    $location = (string) $this->get('auth/sso/redirect')->headers->get('Location');
+
+    parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
+
+    expect($query['code_challenge_method'] ?? null)->toBe('S256')
+        ->and($query['code_challenge'] ?? null)->toBeString()->not->toBeEmpty();
+});
+
+it('redeems the code with the verifier behind the challenge it sent', function (): void {
+    $location = (string) $this->get('auth/sso/redirect')->headers->get('Location');
+    parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
+    $flow = session()->only(['state', 'code_verifier']);
+
+    // The manager caches the driver, and with it the first request.
+    app(Socialite::class)->forgetDrivers();
+
+    $sent = [];
+    $stack = HandlerStack::create(new MockHandler([
+        new Response(200, [], '{"access_token":"a-token","token_type":"Bearer","expires_in":3600}'),
+        new Response(200, [], (string) json_encode(['sub' => 'idp-1', 'email' => 'robbin@example.test'])),
+    ]));
+    $stack->push(Middleware::history($sent));
+    config()->set('services.thijssensoftware.guzzle', ['handler' => $stack]);
+
+    $this->withSession($flow)
+        ->get('auth/sso/callback?code=a-code&state='.$query['state'])
+        ->assertRedirect('/dashboard');
+
+    parse_str((string) $sent[0]['request']->getBody(), $token);
+    $challenge = rtrim(strtr(base64_encode(hash('sha256', (string) ($token['code_verifier'] ?? ''), true)), '+/', '-_'), '=');
+
+    expect($token['code_verifier'] ?? null)->toBeString()->not->toBeEmpty()
+        ->and($challenge)->toBe($query['code_challenge']);
 });
 
 it('logs in an existing user matched on idp id', function (): void {
