@@ -338,3 +338,50 @@ it('accepts an integer subject and stores it as a string', function (): void {
     expect(Auth::id())->toBe($user->id)
         ->and($user->fresh()->idp_id)->toBe('42');
 });
+
+/**
+ * ID-123. The real provider, with an id server that may only be asked the given
+ * questions: a request beyond them fails the test rather than being answered.
+ */
+function idServerAnswering(Response ...$responses): void
+{
+    config()->set('services.thijssensoftware.guzzle', [
+        'handler' => HandlerStack::create(new MockHandler($responses)),
+    ]);
+}
+
+it('refuses an error sent back by the id server without exchanging a code', function (): void {
+    idServerAnswering();
+
+    $this->withSession(['state' => 'a-state'])
+        ->get('auth/sso/callback?error=access_denied&state=a-state')
+        ->assertForbidden()
+        ->assertSee('Thijssensoftware ID did not complete the sign-in.');
+
+    expect(Auth::check())->toBeFalse();
+});
+
+it('refuses a callback whose state does not match the session', function (array $session): void {
+    idServerAnswering();
+
+    $this->withSession($session)
+        ->get('auth/sso/callback?code=a-code&state=a-state')
+        ->assertForbidden()
+        ->assertSee('This sign-in expired or was already used.');
+
+    expect(Auth::check())->toBeFalse();
+})->with([
+    'another tab' => [['state' => 'another-state']],
+    'refreshed, state already spent' => [[]],
+]);
+
+it('refuses a code the token endpoint rejects', function (): void {
+    idServerAnswering(new Response(400, ['Content-Type' => 'application/json'], '{"error":"invalid_grant"}'));
+
+    $this->withSession(['state' => 'a-state'])
+        ->get('auth/sso/callback?code=a-used-code&state=a-state')
+        ->assertForbidden()
+        ->assertSee('This sign-in expired or was already used.');
+
+    expect(Auth::check())->toBeFalse();
+});
