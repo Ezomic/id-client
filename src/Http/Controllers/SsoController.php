@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Thijssensoftware\IdClient\Http\Controllers;
 
+use GuzzleHttp\Exception\ClientException;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\RedirectResponse;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Laravel\Socialite\Contracts\Factory as Socialite;
 use Laravel\Socialite\Contracts\User as SocialiteUser;
+use Laravel\Socialite\Two\InvalidStateException;
 use Symfony\Component\HttpFoundation\Response;
 use Thijssensoftware\IdClient\Exceptions\AccessDeniedException;
 use Thijssensoftware\IdClient\Exceptions\StepUpFailedException;
@@ -30,12 +32,21 @@ class SsoController extends Controller
 
     public function callback(): RedirectResponse
     {
+        // ID sends an error, such as access_denied, back without a code, and
+        // exchanging that would only fail at the token endpoint.
+        abort_if(request()->has('error'), Response::HTTP_FORBIDDEN, 'Thijssensoftware ID did not complete the sign-in. Please try signing in again.');
+
         $stepUp = $this->pendingStepUp();
 
         try {
             $idUser = $this->socialite->driver('thijssensoftware')->user();
         } catch (AccessDeniedException $e) {
             abort(Response::HTTP_FORBIDDEN, $e->getMessage());
+        } catch (InvalidStateException|ClientException) {
+            // A refreshed or double-clicked callback, a sign-in started in another
+            // tab, or a code ID has already redeemed. Not sent back to ID on its
+            // own: a browser that drops the session cookie would loop forever.
+            abort(Response::HTTP_FORBIDDEN, 'This sign-in expired or was already used. Please try signing in again.');
         }
 
         $subject = $this->resolveSubject($idUser);
