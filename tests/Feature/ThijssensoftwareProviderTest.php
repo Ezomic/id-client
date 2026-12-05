@@ -12,6 +12,9 @@ use Thijssensoftware\IdClient\Tests\Fixtures\ExposedProvider;
 
 function provider(Response ...$responses): ExposedProvider
 {
+    // The authorize url carries a PKCE challenge whose verifier is kept in the session.
+    request()->setLaravelSession(app('session')->driver());
+
     $provider = new ExposedProvider(
         request(), 'test-client-id', 'test-client-secret', 'https://app.example.test/auth/sso/callback'
     );

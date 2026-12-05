@@ -17,6 +17,12 @@ class ThijssensoftwareProvider extends AbstractProvider implements ProviderInter
      */
     protected $scopeSeparator = ' ';
 
+    /**
+     * `state` does not stop a leaked authorization code from being redeemed in
+     * someone else's sign-in; a verifier only this session holds does.
+     */
+    protected $usesPKCE = true;
+
     protected function getAuthUrl($state): string
     {
         return $this->buildAuthUrlFromBase($this->baseUrl().'/oauth/authorize', $state);
